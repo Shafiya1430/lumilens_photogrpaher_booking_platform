@@ -1,203 +1,124 @@
 """
-AWS Integration Module for LumiLens
-This file contains AWS service integrations using boto3
-Includes: DynamoDB, and IAM configurations
+aws_app.py
+AWS DynamoDB Integration Module for LumiLens Photographer Booking Platform
+
+Includes:
+- Users Table Operations
+- Photographers Table Operations
+- Bookings Table Operations
 """
 
 import boto3
+import uuid
 from botocore.exceptions import ClientError
-import os
 
-# ==================== AWS CONFIGURATION ====================
+# ================= AWS CONFIG =================
 
-# AWS Region
-AWS_REGION = 'us-east-1'
+AWS_REGION = "us-east-1"
 
-# Initialize AWS clients
-dynamodb = boto3.resource('dynamodb', region_name=AWS_REGION)
-iam_client = boto3.client('iam', region_name=AWS_REGION)
+dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
 
-# ==================== DYNAMODB TABLES ====================
+# DynamoDB Tables
+users_table = dynamodb.Table("LumiLens_Users")
+photographers_table = dynamodb.Table("LumiLens_Photographers")
+bookings_table = dynamodb.Table("LumiLens_Bookings")
 
-def create_users_table():
-    """Create DynamoDB table for users"""
+
+# ================= USER OPERATIONS =================
+
+def register_user(email, password):
+    """Register a new user"""
     try:
-        table = dynamodb.create_table(
-            TableName='LumiLens_Users',
-            KeySchema=[
-                {'AttributeName': 'email', 'KeyType': 'HASH'}
-            ],
-            AttributeDefinitions=[
-                {'AttributeName': 'email', 'AttributeType': 'S'}
-            ],
-            BillingMode='PAY_PER_REQUEST'
-        )
-        table.wait_until_exists()
-        print("Users table created successfully")
-        return table
-    except ClientError as e:
-        print(f"Error creating users table: {e}")
-        return None
+        response = users_table.get_item(Key={"email": email})
+        if "Item" in response:
+            return False, "User already exists!"
 
-def create_photographers_table():
-    """Create DynamoDB table for photographers"""
+        users_table.put_item(Item={
+            "email": email,
+            "password": password
+        })
+
+        return True, "User registered successfully!"
+
+    except ClientError as e:
+        return False, str(e)
+
+
+def login_user(email, password):
+    """Validate user login"""
     try:
-        table = dynamodb.create_table(
-            TableName='LumiLens_Photographers',
-            KeySchema=[
-                {'AttributeName': 'photographer_id', 'KeyType': 'HASH'}
-            ],
-            AttributeDefinitions=[
-                {'AttributeName': 'photographer_id', 'AttributeType': 'S'}
-            ],
-            BillingMode='PAY_PER_REQUEST'
-        )
-        table.wait_until_exists()
-        print("Photographers table created successfully")
-        return table
-    except ClientError as e:
-        print(f"Error creating photographers table: {e}")
-        return None
+        response = users_table.get_item(Key={"email": email})
 
-def create_bookings_table():
-    """Create DynamoDB table for bookings"""
-    try:
-        table = dynamodb.create_table(
-            TableName='LumiLens_Bookings',
-            KeySchema=[
-                {'AttributeName': 'booking_id', 'KeyType': 'HASH'}
-            ],
-            AttributeDefinitions=[
-                {'AttributeName': 'booking_id', 'AttributeType': 'S'}
-            ],
-            BillingMode='PAY_PER_REQUEST'
-        )
-        table.wait_until_exists()
-        print("Bookings table created successfully")
-        return table
-    except ClientError as e:
-        print(f"Error creating bookings table: {e}")
-        return None
+        if "Item" not in response:
+            return False
 
-# ==================== DYNAMODB OPERATIONS ====================
+        return response["Item"]["password"] == password
 
-def add_user_to_dynamodb(email, user_data):
-    """Add user to DynamoDB"""
-    try:
-        table = dynamodb.Table('LumiLens_Users')
-        table.put_item(Item={'email': email, **user_data})
-        print(f"User {email} added to DynamoDB")
-        return True
-    except ClientError as e:
-        print(f"Error adding user: {e}")
+    except ClientError:
         return False
 
-def get_user_from_dynamodb(email):
-    """Get user from DynamoDB"""
+
+# ================= PHOTOGRAPHER OPERATIONS =================
+
+def get_all_photographers():
+    """Fetch all photographers"""
     try:
-        table = dynamodb.Table('LumiLens_Users')
-        response = table.get_item(Key={'email': email})
-        return response.get('Item', None)
+        response = photographers_table.scan()
+        return response.get("Items", [])
+
     except ClientError as e:
-        print(f"Error getting user: {e}")
+        print("Error fetching photographers:", e)
+        return []
+
+
+def get_photographer_by_id(photographer_id):
+    """Fetch one photographer by ID"""
+    try:
+        response = photographers_table.get_item(
+            Key={"photographer_id": photographer_id}
+        )
+        return response.get("Item")
+
+    except ClientError as e:
+        print("Error fetching photographer:", e)
         return None
 
-def add_booking_to_dynamodb(booking_id, booking_data):
-    """Add booking to DynamoDB"""
+
+# ================= BOOKING OPERATIONS =================
+
+def create_booking(user_email, photographer_id, photographer_name, event_type, date):
+    """Create a new booking"""
     try:
-        table = dynamodb.Table('LumiLens_Bookings')
-        table.put_item(Item={'booking_id': booking_id, **booking_data})
-        print(f"Booking {booking_id} added to DynamoDB")
-        return True
-    except ClientError as e:
-        print(f"Error adding booking: {e}")
-        return False
+        booking_id = str(uuid.uuid4())
 
-def update_booking_status_dynamodb(booking_id, new_status):
-    """Update booking status in DynamoDB"""
+        bookings_table.put_item(Item={
+            "booking_id": booking_id,
+            "user_email": user_email,
+            "photographer_id": photographer_id,
+            "photographer_name": photographer_name,
+            "event_type": event_type,
+            "date": date,
+            "status": "Confirmed"
+        })
+
+        return True, booking_id
+
+    except ClientError as e:
+        print("Error creating booking:", e)
+        return False, None
+
+
+def get_user_bookings(user_email):
+    """Fetch bookings for logged-in user"""
     try:
-        table = dynamodb.Table('LumiLens_Bookings')
-        table.update_item(
-            Key={'booking_id': booking_id},
-            UpdateExpression='SET #status = :status',
-            ExpressionAttributeNames={'#status': 'status'},
-            ExpressionAttributeValues={':status': new_status}
-        )
-        print(f"Booking {booking_id} status updated to {new_status}")
-        return True
+        response = bookings_table.scan()
+        all_bookings = response.get("Items", [])
+
+        # Filter only user's bookings
+        my_bookings = [b for b in all_bookings if b["user_email"] == user_email]
+
+        return my_bookings
+
     except ClientError as e:
-        print(f"Error updating booking status: {e}")
-        return False
-
-# ==================== IAM ROLES ====================
-
-def create_ec2_role():
-    """Create IAM role for EC2 instance"""
-    try:
-        assume_role_policy = {
-            "Version": "2012-10-17",
-            "Statement": [
-                {
-                    "Effect": "Allow",
-                    "Principal": {"Service": "ec2.amazonaws.com"},
-                    "Action": "sts:AssumeRole"
-                }
-            ]
-        }
-        
-        response = iam_client.create_role(
-            RoleName='LumiLens_EC2_Role',
-            AssumeRolePolicyDocument=str(assume_role_policy),
-            Description='IAM role for LumiLens EC2 instance'
-        )
-        print(f"IAM role created: {response['Role']['RoleName']}")
-        return response['Role']
-    except ClientError as e:
-        print(f"Error creating IAM role: {e}")
-        return None
-
-def attach_dynamodb_policy_to_role(role_name):
-    """Attach DynamoDB access policy to IAM role"""
-    try:
-        iam_client.attach_role_policy(
-            RoleName=role_name,
-            PolicyArn='arn:aws:iam::aws:policy/AmazonDynamoDBFullAccess'
-        )
-        print(f"DynamoDB policy attached to {role_name}")
-        return True
-    except ClientError as e:
-        print(f"Error attaching policy: {e}")
-        return False
-# ==================== SETUP FUNCTION ====================
-
-def setup_aws_infrastructure():
-    print("Setting up AWS infrastructure for LumiLens...")
-
-    print("\n1. Creating DynamoDB tables...")
-    create_users_table()
-    create_photographers_table()
-    create_bookings_table()
-
-    print("\n2. Creating IAM role...")
-    role = create_ec2_role()
-    if role:
-        attach_dynamodb_policy_to_role('LumiLens_EC2_Role')
-
-    print("\nAWS infrastructure setup complete!")
-    return {
-        'role': role
-    }
-
-# ==================== MAIN ====================
-
-if __name__ == '__main__':
-    """
-    Run this file to setup AWS infrastructure
-    Make sure AWS credentials are configured via:
-    - AWS CLI: aws configure
-    - Environment variables: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
-    - IAM role (when running on EC2)
-    """
-    print("LumiLens AWS Setup")
-    print("=" * 50)
-    setup_aws_infrastructure()
+        print("Error fetching bookings:", e)
+        return []
